@@ -1,0 +1,567 @@
+# ThinkPad T14s Gen 6 NixOS Configuration
+# Optimized for Intel Lunar Lake (Core Ultra 5 228V)
+
+{ config, pkgs, ... }:
+
+{
+  imports =
+    [ # Include the results of the hardware scan.
+      ./hardware-configuration.nix
+      <home-manager/nixos>
+    ];
+
+  # ===== Boot Configuration =====
+  boot = {
+    # Bootloader
+    loader.systemd-boot.enable = true;
+    loader.efi.canTouchEfiVariables = true;
+
+    # Use latest kernel for Lunar Lake support
+    kernelPackages = pkgs.linuxPackages_latest;
+
+    # Kernel modules
+    kernelModules = [ "kvm-intel" ];
+
+    # Kernel parameters for better performance
+    kernelParams = [
+      "intel_pstate=active"  # Use Intel P-state driver
+    ];
+
+    # LUKS configuration
+    initrd.luks.devices."luks-41c50b75-09e4-4b32-8071-f9aae921a435".device = "/dev/disk/by-uuid/41c50b75-09e4-4b32-8071-f9aae921a435";
+  };
+
+  # ===== Security =====
+  security.sudo.wheelNeedsPassword = false;
+  security.polkit.enable = true;
+  security.rtkit.enable = true;  # Required for PipeWire
+
+  # ===== Networking =====
+  networking = {
+    hostName = "nixos";
+    networkmanager.enable = true;
+
+    # Enable firewall with reasonable defaults
+    firewall = {
+      enable = true;
+      allowedTCPPortRanges = [
+        { from = 1714; to = 1764; }  # KDE Connect
+      ];
+      allowedUDPPortRanges = [
+        { from = 1714; to = 1764; }  # KDE Connect
+      ];
+    };
+  };
+
+  # Enable mDNS for local network discovery
+  services.avahi = {
+    enable = true;
+    nssmdns4 = true;
+    openFirewall = true;
+  };
+
+  # ===== Localization =====
+  time.timeZone = "Europe/London";
+  i18n.defaultLocale = "de_DE.UTF-8";
+  i18n.extraLocaleSettings = {
+    LC_ADDRESS = "de_DE.UTF-8";
+    LC_IDENTIFICATION = "de_DE.UTF-8";
+    LC_MEASUREMENT = "de_DE.UTF-8";
+    LC_MONETARY = "de_DE.UTF-8";
+    LC_NAME = "de_DE.UTF-8";
+    LC_NUMERIC = "de_DE.UTF-8";
+    LC_PAPER = "de_DE.UTF-8";
+    LC_TELEPHONE = "de_DE.UTF-8";
+    LC_TIME = "de_DE.UTF-8";
+  };
+
+  # ===== Hardware Configuration =====
+  hardware = {
+    # Enable latest firmware
+    enableRedistributableFirmware = true;
+
+    # Enable uinput for keyboard remapping (Kanata)
+    uinput.enable = true;
+
+    # Graphics - Intel Arc Graphics 130V/140V
+    graphics = {
+      enable = true;
+      enable32Bit = true;  # For 32-bit applications
+      extraPackages = with pkgs; [
+        intel-media-driver  # LIBVA_DRIVER_NAME=iHD
+        intel-vaapi-driver  # LIBVA_DRIVER_NAME=i965 (older)
+        libvdpau-va-gl
+        intel-compute-runtime  # OpenCL
+        vpl-gpu-rt  # Intel VPL GPU Runtime
+      ];
+    };
+
+    # Bluetooth
+    bluetooth = {
+      enable = true;
+      powerOnBoot = true;
+      settings = {
+        General = {
+          Enable = "Source,Sink,Media,Socket";
+          Experimental = true;
+        };
+      };
+    };
+  };
+
+  # ===== Graphics & Display =====
+  services.xserver = {
+    displayManager.lightdm.enable = false;
+    enable = true;
+
+    # Keyboard layout
+    xkb = {
+      layout = "us";
+      variant = "";
+      options = "ctrl:swapcaps";  # Swap Caps Lock and Ctrl
+    };
+
+    # Intel modesetting driver
+    videoDrivers = [ "modesetting" ];
+  };
+
+  # Touchpad support
+  services.libinput = {
+    enable = true;
+    touchpad = {
+      tapping = true;  # Tap to click
+      naturalScrolling = true;  # Natural (reverse) scrolling
+      accelProfile = "adaptive";  # Adaptive acceleration
+      accelSpeed = "0.3";  # Slight acceleration
+      disableWhileTyping = true;  # Disable touchpad while typing
+      clickMethod = "clickfinger";  # Clickfinger method (1 finger = left, 2 = right, 3 = middle)
+      horizontalScrolling = true;  # Enable horizontal scrolling
+      middleEmulation = true;  # Emulate middle click
+      scrollMethod = "twofinger";  # Two-finger scrolling
+    };
+  };
+
+  # ===== Audio - PipeWire =====
+  services.pipewire = {
+    enable = true;
+    alsa.enable = true;
+    alsa.support32Bit = true;
+    pulse.enable = true;
+    jack.enable = true;
+
+    # Low latency configuration
+    extraConfig.pipewire."92-low-latency" = {
+      context.properties = {
+        default.clock.rate = 48000;
+        default.clock.quantum = 1024;
+        default.clock.min-quantum = 512;
+        default.clock.max-quantum = 2048;
+      };
+    };
+  };
+
+  # ===== Power Management - TLP =====
+  services.tlp = {
+    enable = true;
+    settings = {
+      # Balanced profile
+      CPU_SCALING_GOVERNOR_ON_AC = "performance";
+      CPU_SCALING_GOVERNOR_ON_BAT = "powersave";
+
+      CPU_ENERGY_PERF_POLICY_ON_AC = "balance_performance";
+      CPU_ENERGY_PERF_POLICY_ON_BAT = "balance_power";
+
+      CPU_BOOST_ON_AC = 1;
+      CPU_BOOST_ON_BAT = 0;
+
+      # Intel P-state HWP
+      CPU_MIN_PERF_ON_AC = 0;
+      CPU_MAX_PERF_ON_AC = 100;
+      CPU_MIN_PERF_ON_BAT = 0;
+      CPU_MAX_PERF_ON_BAT = 50;
+
+      # Disable USB autosuspend for reliability
+      USB_AUTOSUSPEND = 0;
+
+      # ThinkPad battery conservation mode (if supported)
+      START_CHARGE_THRESH_BAT0 = 75;
+      STOP_CHARGE_THRESH_BAT0 = 80;
+    };
+  };
+
+  # Thermal management
+  services.thermald.enable = true;
+
+  # ===== Fingerprint Reader =====
+  services.fprintd = {
+    enable = true;
+    tod.enable = true;  # Touch OEM Drivers
+    tod.driver = pkgs.libfprint-2-tod1-goodix;  # ThinkPads often use Goodix
+  };
+
+  # PAM configuration for fingerprint
+  security.pam.services.login.fprintAuth = true;
+  security.pam.services.sudo.fprintAuth = true;
+
+  # ===== Virtualization =====
+  virtualisation = {
+    # Docker
+    docker = {
+      enable = true;
+      rootless = {
+        enable = true;
+        setSocketVariable = true;
+      };
+    };
+
+    # libvirt
+    libvirtd = {
+      enable = true;
+      qemu = {
+        package = pkgs.qemu_kvm;
+        swtpm.enable = true;
+      };
+    };
+  };
+
+  programs.virt-manager.enable = true;
+
+  # ===== Wayland / Niri Configuration =====
+  programs.niri.enable = true;
+
+  xdg.portal = { enable = false; 
+    extraPortals = [ pkgs.xdg-desktop-portal-gtk ];
+    config = {
+      common.default = "gtk";
+    };
+  };
+
+  # Enable Wayland in Electron apps
+  environment.sessionVariables = {
+    NIXOS_OZONE_WL = "1";  # Electron apps use Wayland
+    MOZ_ENABLE_WAYLAND = "1";  # Firefox Wayland
+    EDITOR = "hx";  # Use Helix as default editor
+  };
+
+  # ===== User Configuration =====
+  users.users.ajit = {
+    isNormalUser = true;
+    description = "Ajit Mistry";
+    extraGroups = [
+      "networkmanager"
+      "wheel"
+      "video"
+      "audio"
+      "docker"
+      "libvirtd"
+      "input"
+      "uinput"
+    ];
+    packages = with pkgs; [];
+  };
+
+  # ===== System Packages =====
+  nixpkgs.config.allowUnfree = true;
+
+  environment.systemPackages = with pkgs; [
+    # Editors
+    vim
+    helix
+
+    # Keyboard remapping
+    kanata
+
+    # CLI tools
+    claude-code
+    codex
+    atuin
+    wget
+
+    # Browsers
+    (google-chrome.override {
+      commandLineArgs = [
+        "--ozone-platform=wayland"
+        "--enable-features=WaylandWindowDecorations"
+      ];
+    })
+    firefox
+
+    # Wayland tools
+    foot
+    wezterm
+    fuzzel
+    waybar
+    mako
+    swaylock
+    swayidle
+    swww
+    grim
+    slurp
+    wl-clipboard
+
+    # System utilities
+    brightnessctl
+    playerctl
+    pavucontrol
+    bluetuith  # TUI Bluetooth manager
+
+    # Development tools
+    git
+    gcc
+    gnumake
+    pkg-config
+    ripgrep
+    fd
+    btop
+
+    # Hardware utilities
+    pciutils
+    usbutils
+    lshw
+
+    # Network utilities
+    networkmanagerapplet
+
+    # Archive tools
+    zip
+    unzip
+    p7zip
+    unrar
+
+    # Graphics tools
+    vulkan-tools
+    mesa-demos
+
+    # GTK/Qt theming
+    gnome-themes-extra
+    adwaita-icon-theme
+    qt5.qtwayland
+    qt6.qtwayland
+
+    # Other utilities
+    xdg-utils
+    file
+    tree
+  ];
+
+  # ===== Programs & Services =====
+  programs.kdeconnect.enable = true;
+  programs.git.enable = true;
+
+  # DBus for desktop applications
+  services.dbus.enable = true;
+
+  # GeoClue for location services
+  services.geoclue2.enable = true;
+
+  # ===== Fonts =====
+  fonts.packages = with pkgs; [
+    noto-fonts
+    noto-fonts-cjk-sans
+    noto-fonts-color-emoji
+    liberation_ttf
+    fira-code
+    fira-code-symbols
+  ];
+
+  # ===== Home Manager Configuration =====
+  home-manager.users.ajit = { pkgs, ... }: {
+    home.stateVersion = "25.11";
+
+    # Environment variables
+    home.sessionVariables = {
+      EDITOR = "hx";
+    };
+
+    # Waybar configuration
+    programs.waybar = {
+      enable = true;
+      settings = {
+        mainBar = {
+          layer = "top";
+          position = "top";
+          height = 30;
+          spacing = 4;
+
+          modules-left = [ "niri/workspaces" ];
+          modules-center = [ "clock" ];
+          modules-right = [ "pulseaudio" "network" "cpu" "memory" "temperature" "battery" ];
+
+          "niri/workspaces" = {
+            format = "{name}";
+          };
+
+          clock = {
+            format = "{:%H:%M %a %d %b}";
+            tooltip-format = "<big>{:%Y %B}</big>\n<tt><small>{calendar}</small></tt>";
+          };
+
+          cpu = {
+            format = " {usage}%";
+            tooltip = false;
+          };
+
+          memory = {
+            format = " {}%";
+          };
+
+          temperature = {
+            critical-threshold = 80;
+            format = "{icon} {temperatureC}°C";
+            format-icons = ["" "" ""];
+          };
+
+          battery = {
+            states = {
+              warning = 30;
+              critical = 15;
+            };
+            format = "{icon} {capacity}%";
+            format-charging = " {capacity}%";
+            format-plugged = " {capacity}%";
+            format-icons = ["" "" "" "" ""];
+          };
+
+          network = {
+            format-wifi = " {essid}";
+            format-ethernet = " {ipaddr}";
+            format-linked = " {ifname}";
+            format-disconnected = "⚠ Disconnected";
+            tooltip-format = "{ifname}: {ipaddr}/{cidr}";
+          };
+
+          pulseaudio = {
+            format = "{icon} {volume}%";
+            format-muted = " Muted";
+            format-icons = {
+              default = ["" "" ""];
+            };
+            on-click = "pavucontrol";
+          };
+
+        };
+      };
+
+      style = ''
+        * {
+          border: none;
+          border-radius: 0;
+          font-family: "Fira Code", monospace;
+          font-size: 13px;
+          min-height: 0;
+        }
+
+        window#waybar {
+          background-color: rgba(26, 27, 38, 0.95);
+          color: #cdd6f4;
+        }
+
+        #workspaces button {
+          padding: 0 10px;
+          color: #cdd6f4;
+          background-color: transparent;
+        }
+
+        #workspaces button.active {
+          background-color: #89b4fa;
+          color: #1e1e2e;
+        }
+
+        #clock,
+        #cpu,
+        #memory,
+        #temperature,
+        #battery,
+        #network,
+        #pulseaudio,
+        #tray {
+          padding: 0 10px;
+          margin: 0 2px;
+        }
+
+        #battery.charging {
+          color: #a6e3a1;
+        }
+
+        #battery.warning:not(.charging) {
+          color: #f9e2af;
+        }
+
+        #battery.critical:not(.charging) {
+          color: #f38ba8;
+          animation-name: blink;
+          animation-duration: 0.5s;
+          animation-timing-function: linear;
+          animation-iteration-count: infinite;
+          animation-direction: alternate;
+        }
+
+        @keyframes blink {
+          to {
+            color: #1e1e2e;
+          }
+        }
+
+        #temperature.critical {
+          color: #f38ba8;
+        }
+
+        #pulseaudio.muted {
+          color: #6c7086;
+        }
+      '';
+    };
+
+
+    # Niri configuration
+    home.file.".config/niri/config.kdl".source = ./niri-config.kdl;
+
+
+    # Kanata keyboard remapping configuration
+    home.file.".config/kanata/config.kbd".text = ''
+      ;; Kanata configuration for Space-layer arrows
+      ;; Space tap = space, Space hold = arrow layer
+      ;; Space tap = space, Space hold = arrow layer
+
+      (defcfg
+        process-unmapped-keys yes
+      )
+
+      (defsrc
+        spc j k l scln
+      )
+
+      (deflayer base
+        @spc j k l scln
+      )
+
+      (deflayer arrows
+        _ left down up rght
+      )
+
+      (defalias
+        ;; Space: tap for space, hold for arrows layer
+        spc (tap-hold 200 200 spc (layer-toggle arrows))
+      )
+    '';
+
+    # Kanata systemd service
+    systemd.user.services.kanata = {
+      Unit = {
+        Description = "Kanata keyboard remapper";
+        Documentation = "https://github.com/jtroo/kanata";
+      };
+      Service = {
+        Type = "simple";
+        ExecStart = "${pkgs.kanata}/bin/kanata -c %h/.config/kanata/config.kbd";
+        Restart = "on-failure";
+      };
+      Install = {
+        WantedBy = [ "default.target" ];
+      };
+    };
+  };
+
+  # ===== System State Version =====
+  system.stateVersion = "25.11";
+}
